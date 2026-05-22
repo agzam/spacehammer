@@ -77,6 +77,13 @@ reliable but is not yet implemented.
 
 Triggered by a global hotkey (default: Cmd+Ctrl+O).
 
+Accepts an optional ~opts~ table:
+- ~opts.on-ready~: callback invoked after clipboard capture completes, right
+  before Emacs opens. Use this for window-manager integration (e.g., switching
+  to the Emacs space/workspace) that must not race with the async clipboard
+  polling. The entire capture (Cmd+C, fallback Cmd+A+Cmd+C, AX read) is
+  guaranteed complete when ~on-ready~ fires.
+
 #+begin_example
 User presses hotkey
     │
@@ -96,6 +103,11 @@ User presses hotkey
     │       │   ├─ Changed? → build-session(... had-selection=false)
     │       │   └─ Still nothing? → Last resort: read AXValue directly
     │       │       └─ Set clipboard from AXValue, build-session(... had-selection=false)
+    │
+    └─ build-session → open-emacs-for-session
+        ├─ Call opts.on-ready (if provided)
+        ├─ emacsclient -e (create Emacs buffer)
+        └─ hs.application.open :Emacs
 #+end_example
 
 ** 2. Buffer creation (~spacehammer-edit-with-emacs~, Emacs side)

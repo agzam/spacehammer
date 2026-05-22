@@ -111,19 +111,23 @@
         check (fn check [n]
                 (if (not= (hs.pasteboard.changeCount) prev-count)
                     (callback true)
-                    (> n max-retries)
+                    (< max-retries n)
                     (callback false)
                     ;; else: try again in 50ms
                     (hs.timer.doAfter 0.05 (fn [] (check (+ n 1))))))]
     (check 1)))
 
-(fn open-emacs-for-session [session-id session had-selection]
-  "Open emacsclient for an edit session. Called after clipboard is ready."
+(fn open-emacs-for-session [session-id session had-selection opts]
+  "Open emacsclient for an edit session. Called after clipboard is ready.
+   opts.on-ready: optional callback invoked after clipboard capture, before
+   Emacs opens. Useful for window-manager space switching."
   (let [run-str (.. (emacsclient-exe) " -e '(spacehammer-edit-with-emacs " "\""
                     session.pid "\" " "\"" (escape-elisp-string session.title)
                     "\" " "\"" session.screen "\" " "\"" session-id "\" "
-                    (if had-selection "t" "nil") " )' &")]
+                    (if had-selection "t" "nil") " )' &")
+        on-ready (and opts opts.on-ready)]
     (io.popen run-str)
+    (when on-ready (on-ready))
     (hs.application.open :Emacs)))
 
 (fn build-session [session-id
@@ -132,8 +136,10 @@
                    screen-id
                    ax-el
                    had-selection
-                   ax-blocked]
-  "Read clipboard and AX state, create session entry, open Emacs."
+                   ax-blocked
+                   opts]
+  "Read clipboard and AX state, create session entry, open Emacs.
+   opts is threaded to open-emacs-for-session (see on-ready callback)."
   (log.i (.. "build-session: " session-id " sel=" (tostring had-selection)
              " ax=" (tostring (not= nil ax-el))))
   (let [selected-text (hs.pasteboard.getContents)
@@ -159,12 +165,13 @@
     (log.i (.. "session " session-id ": mode=" mode " text-len="
                (tostring (and selected-text (length selected-text)))))
     (tset sessions session-id session)
-    (open-emacs-for-session session-id session had-selection)))
+    (open-emacs-for-session session-id session had-selection opts)))
 
-(fn edit-with-emacs []
+(fn edit-with-emacs [opts]
   "Start an edit-with-emacs session.
    Uses Cmd+C to grab text, then captures AX element for direct write-back.
-   Async: waits for clipboard to actually change before proceeding."
+   Async: waits for clipboard to actually change before proceeding.
+   opts.on-ready: callback invoked after capture completes, before Emacs opens."
   (let [current-win (hs.window.focusedWindow)
         current-app (current-win:application)
         pid (current-app:pid)
@@ -182,33 +189,31 @@
                                      ;; User had text selected - Cmd+C worked
                                      (build-session session-id pid title
                                                     screen-id ax-el true
-                                                    ax-blocked)
-                                     ;; Nothing was selected - grab everything with Cmd+A, Cmd+C
-                                     (let [prev2 (hs.pasteboard.changeCount)]
-                                       (hs.eventtap.keyStroke [:cmd] :a)
-                                       (hs.eventtap.keyStroke [:cmd] :c)
-                                       (wait-for-clipboard-change prev2
-                                                                  (fn [got-all]
-                                                                    (if got-all
-                                                                        (build-session session-id
-                                                                                       pid
-                                                                                       title
-                                                                                       screen-id
-                                                                                       ax-el
-                                                                                       false
-                                                                                       ax-blocked)
-                                                                        ;; Last resort: maybe AX has the text directly
-                                                                        (let [ax-text (when ax-el
-                                                                                        (ax-el:attributeValue :AXValue))]
-                                                                          (when ax-text
-                                                                            (hs.pasteboard.setContents ax-text))
+                                                    ax-blocked opts)
+                                     ;; Nothing was selected - prefer AX read when
+                                     ;; available (instant, avoids Cmd+A side effects)
+                                     (let [ax-text (when ax-el
+                                                     (ax-el:attributeValue :AXValue))]
+                                       (if (and ax-text (< 0 (length ax-text)))
+                                           (do
+                                             (hs.pasteboard.setContents ax-text)
+                                             (build-session session-id pid title
+                                                            screen-id ax-el false
+                                                            ax-blocked opts))
+                                           ;; No AX element or empty - fall back to Cmd+A, Cmd+C
+                                           (let [prev2 (hs.pasteboard.changeCount)]
+                                             (hs.eventtap.keyStroke [:cmd] :a)
+                                             (hs.eventtap.keyStroke [:cmd] :c)
+                                             (wait-for-clipboard-change prev2
+                                                                        (fn [got-all]
                                                                           (build-session session-id
                                                                                          pid
                                                                                          title
                                                                                          screen-id
                                                                                          ax-el
                                                                                          false
-                                                                                         ax-blocked)))))))))))
+                                                                                         ax-blocked
+                                                                                         opts)))))))))))
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;; IPC functions - callable from Emacs via `hs -c`
