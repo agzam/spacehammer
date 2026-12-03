@@ -19,7 +19,8 @@
                                 [state action extra]
                                 {:state {:current-state :closed
                                          :context {:i (+ state.context.i 1)}}
-                                 :effect :closing})}}}))
+                                 :effect :closing})
+                      :poke (fn [state] {:state state})}}}))
 
 (describe
  "State Machine"
@@ -102,4 +103,20 @@
            (is.eq? (atom.deref effect-state) :opened "Effect handler should have been called")
            (fsm.send :toggle)
            (is.eq? (atom.deref effect-state) :cleaned "Cleanup function should have been called")
-           )))))
+           )))
+
+   (it "Effect handler should keep the cleanup across transitions without an effect"
+       (fn []
+         (let [fsm (make-fsm)
+               cleanups (atom.new 0)
+               unsub (fsm.subscribe
+                      (statemachine.effect-handler
+                       {:opening (fn []
+                                   (fn []
+                                     (atom.swap! cleanups (fn [v] (+ v 1)))))}))]
+           (fsm.send :toggle)
+           (fsm.send :poke)
+           (is.eq? (atom.deref cleanups) 0 "A transition without an effect should not call the cleanup")
+           (fsm.send :toggle)
+           (is.eq? (atom.deref cleanups) 1 "The next transition with an effect should call the cleanup")
+           (unsub))))))

@@ -196,6 +196,7 @@ switching menus in one place which is then powered by config.fnl.
   "
   {:mods (or item.mods [])
    :key item.key
+   :repeat item.repeat
    :action (select-trigger item)})
 
 
@@ -276,15 +277,15 @@ switching menus in one place which is then powered by config.fnl.
   "
   (lifecycle.enter-menu state.context.menu)
   (modal-alert state.context.menu)
-  (let [unbind-keys (bind-menu-keys state.context.menu.items)
-        stop-timeout state.context.stop-timeout]
+  (let [unbind-keys (bind-menu-keys state.context.menu.items)]
     (fn []
       ;; Use closeSpecific for faster cleanup
       (when current-alert-uuid
         (hs.alert.closeSpecific current-alert-uuid 0)
         (set current-alert-uuid nil))
       (unbind-keys)
-      (call-when stop-timeout)
+      ;; Repeatable actions restart the timeout after this menu opened
+      (call-when (. (fsm.get-state) :context :stop-timeout))
       (lifecycle.exit-menu state.context.menu))))
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
@@ -384,19 +385,13 @@ switching menus in one place which is then powered by config.fnl.
 (fn add-timeout-transition
   [state action extra]
   "
-  Transition from active to idle, but this transition only fires when the
-  timeout occurs. The timeout is only started after firing a repeatable action.
-  For instance if you enter window > jump east you may want to jump again
-  without having to bring up the modal and enter the window submenu. We wait for
-  more modal keypresses until the timeout triggers which will deactivate the
-  modal.
-  Takes the current modal state table.
-  Returns a the old state with a :stop-timeout added
+  Start, or restart, the timeout that closes the modal after a repeatable
+  action. No effect, so the menu keys stay bound and a held key keeps repeating.
   "
+  (call-when state.context.stop-timeout)
   {:state {:current-state state.current-state
            :context
-           (merge state.context {:stop-timeout (timeout deactivate-modal)})}
-   :effect :open-menu})
+           (merge state.context {:stop-timeout (timeout deactivate-modal)})}})
 
 (fn ->previous
   [state _action _extra]
