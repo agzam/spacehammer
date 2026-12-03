@@ -31,10 +31,11 @@ Additionally, we provide a helper function `effect-handler`, which is a
 higher-order function that returns a function suitable to be provided to
 subscribe. It takes a map of EFFECTs to handler functions. These handler
 functions should return their own cleanup. The effect-handler will automatically
-call this cleanup function after the next transition. For example, if you want
+call this cleanup function after the next transition that has an effect;
+transitions without an effect leave it in place. For example, if you want
 to bind keys when a certain effect is kicked off, write a function that binds
 the keys and returns an unbind function. The unbind function will be called on
-the next transition.
+the next transition that has an effect.
 "
 
 
@@ -104,7 +105,8 @@ the next transition.
   "
   Takes a map of effect->function and returns a function that handles these
   effects by calling the mapped-to function, and then calls that function's
-  return value (a cleanup function) and calls it on the next transition.
+  return value (a cleanup function) and calls it on the next transition that
+  has an effect.
 
   These functions must return their own cleanup function or nil.
   "
@@ -112,12 +114,13 @@ the next transition.
   (let [cleanup-ref (atom.new nil)]
     ;; Return a subscriber function
     (fn [{: _prev-state : next-state : _action : effect : extra}]
-      ;; Whenever a transition occurs, call the cleanup function, if set
-      (call-when (atom.deref cleanup-ref))
-      ;; Get a new cleanup function or nil and update cleanup-ref atom
-      (atom.reset!
-       cleanup-ref
-       (call-when (. effect-map effect) next-state extra)))))
+      ;; A transition without an effect, like restarting the modal timeout,
+      ;; must not tear down what the current effect set up
+      (when effect
+        (call-when (atom.deref cleanup-ref))
+        (atom.reset!
+         cleanup-ref
+         (call-when (. effect-map effect) next-state extra))))))
 
 (fn create-machine
   [template]
